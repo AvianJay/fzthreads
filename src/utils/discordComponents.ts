@@ -1,6 +1,7 @@
 import {getThreadsUrl, publicHttpUrl} from "./utils";
 
 export type TextDisplay = {type: 10; content: string};
+export type LinkButton = {type: 2; style: 5; url: string; emoji: {id: string}};
 export type GalleryItem = {
   media: {url: string};
   spoiler?: boolean;
@@ -8,7 +9,7 @@ export type GalleryItem = {
 };
 export type DiscordComponent =
   | TextDisplay
-  | {type: 9; components: TextDisplay[]; accessory: {type: 11; media: {url: string}}}
+  | {type: 9; components: TextDisplay[]; accessory: {type: 11; media: {url: string}} | LinkButton}
   | {type: 12; items: GalleryItem[]}
   | {type: 14; divider: boolean; spacing: 1};
 export type ComponentEmbed = {

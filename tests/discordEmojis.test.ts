@@ -122,6 +122,7 @@ test("the real inline_sticker shape retains its exact position, ID and GIF URL",
 
 test("the uploaded avatar uses the reference CV2 heading and the old thumbnail is the fallback", () => {
   const post = content();
+  post.topicTag = "tagtag";
   post.publishedTime = new Date(1789749600 * 1000).toISOString();
   post.authorIcon = "https://example.com/avatar.png";
   const avatar = avatarEmojiSource("https://scontent.cdninstagram.com/avatar.jpg");
@@ -130,22 +131,38 @@ test("the uploaded avatar uses the reference CV2 heading and the old thumbnail i
   post.avatarEmoji = avatar;
   post.discordEmojis = {[avatar.key]: {id: "1488103101964615821", name: "cat_shock", animated: false}};
   const ready = buildPostComponents(post);
-  assert.deepEqual(ready.component.components.map(component => component.type), [10, 10]);
+  assert.deepEqual(ready.component.components.map(component => component.type), [10, 9]);
   const first = ready.component.components[0];
   assert.equal(first.type, 10);
   if (first.type !== 10) return;
-  assert.match(first.content, /^## <:cat_shock:1488103101964615821> \*\*\[陳之漢\]\(https:\/\/www\.threads\.com\/@power3067830678\)\*\*/);
+  assert.ok(first.content.startsWith("[tagtag](https://www.threads.com/search?q=tagtag)\n" +
+    "### <:cat_shock:1488103101964615821> **陳之漢 ([power3067830678](https://www.threads.com/@power3067830678))**"));
   assert.match(first.content, /\n\n不負責民調 看看\?/);
-  assert.match(ready.component.components.at(-1)?.type === 10 ? ready.component.components.at(-1).content : "", /<t:1789749600:f>/);
+  assert.deepEqual(ready.component.components.at(-1), {
+    type: 9,
+    components: [{type: 10, content: "-# <:fzthreads:1563516195968258058> FzThreads | <t:1789749600:f>"}],
+    accessory: {type: 2, style: 5, url: `https://www.threads.com/@power3067830678/post/${code}`,
+      emoji: {id: "1566276984466579537"}},
+  });
   assert.equal(markdownLink("Nicko", "https://www.threads.com/@nicko948787"), "[Nicko](https://www.threads.com/@nicko948787)");
   assert.equal(markdownLink("a.b|c!_[]()", "https://www.threads.com/@nicko948787"),
     "[a.b|c!_[]()](https://www.threads.com/@nicko948787)");
 
   const fallback = buildPostComponents({...post, discordEmojis: {}});
-  assert.deepEqual(fallback.component.components.map(component => component.type), [9, 10]);
-  const section = fallback.component.components[0];
+  assert.deepEqual(fallback.component.components.map(component => component.type), [10, 9, 9]);
+  assert.deepEqual(fallback.component.components[0], {
+    type: 10, content: "[tagtag](https://www.threads.com/search?q=tagtag)",
+  });
+  const section = fallback.component.components[1];
   assert.equal(section.type, 9);
-  if (section.type === 9) assert.equal(section.accessory.media.url, "https://example.com/avatar.png");
+  if (section.type === 9) {
+    assert.ok(section.components[0].content.startsWith("### **陳之漢 ([power3067830678]"));
+    assert.ok(!section.components[0].content.includes("tagtag"));
+    assert.equal(section.accessory.type, 11);
+    if (section.accessory.type === 11) assert.equal(section.accessory.media.url, "https://example.com/avatar.png");
+  }
+  const noTag = buildPostComponents({...post, topicTag: "  ", discordEmojis: {}});
+  assert.deepEqual(noTag.component.components.map(component => component.type), [9, 9]);
 });
 
 test("CV2 replaces only extracted spans and preserves spoilers, quotes, attachments and byte limits", () => {

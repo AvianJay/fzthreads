@@ -76,22 +76,29 @@ test("post card matches the example's layout, metadata, reply, quote, attachment
   const value = buildPostComponents(post);
   assertValid(value);
   assert.equal(value.component.accent_color, 0);
-  assert.deepEqual(value.component.components.map(c => c.type), [9, 14, 10, 12, 10]);
-  const section = value.component.components[0];
+  assert.deepEqual(value.component.components.map(c => c.type), [10, 9, 14, 10, 12, 9]);
+  assert.deepEqual(value.component.components[0], {type: 10,
+    content: "[TestTAG](https://www.threads.com/search?q=TestTAG)"});
+  const section = value.component.components[1];
   assert.equal(section.type, 9);
   if (section.type !== 9) return;
+  assert.equal(section.accessory.type, 11);
+  if (section.accessory.type !== 11) return;
   assert.equal(section.accessory.media.url, "https://example.com/avatar.png");
   assert.equal(section.components[0].content,
-    "**[Nicko](https://www.threads.com/@nicko948787)** <:verified:1557576231770128496>\n" +
-    "[nicko948787](https://www.threads.com/@nicko948787) > [TestTAG](https://www.threads.com/search?q=TestTAG)\n\n" +
+    "### **Nicko ([nicko948787](https://www.threads.com/@nicko948787))** <:verified:1557576231770128496>\n\n" +
     "**❤️ 23 💬 12 🔄 2 ✈️ 18**");
   assert.equal(section.components[1].content,
     "⤴️ 正在回覆 [nicko948787](https://www.threads.com/@nicko948787)\n\n" +
     "> 引用 [@quoted_user](https://www.threads.com/@quoted_user/post/Quoted123)\n> 引用內容\n> 第二行\n\n" +
     "貼去dc騙你朋友\n||spoiler test||");
-  assert.deepEqual(value.component.components[2], {type: 10, content: "```\n文字內容...\n```"});
-  assert.deepEqual(value.component.components.at(-1), {type: 10,
-    content: "-# <:fzthreads:1563516195968258058> FzThreads | <t:1789749600:f>"});
+  assert.deepEqual(value.component.components[3], {type: 10, content: "```\n文字內容...\n```"});
+  assert.deepEqual(value.component.components.at(-1), {
+    type: 9,
+    components: [{type: 10, content: "-# <:fzthreads:1563516195968258058> FzThreads | <t:1789749600:f>"}],
+    accessory: {type: 2, style: 5, url: `https://www.threads.com/@nicko948787/post/${code}`,
+      emoji: {id: "1566276984466579537"}},
+  });
   assert.equal(post.caption, "貼去dc騙你朋友\n||spoiler test||");
   assert.match(post.description, /^⤴️ 正在回覆 @nicko948787/);
   // The old renderer still masks spoilers on the legacy surface.
@@ -158,11 +165,19 @@ test("text-only and incomplete posts do not turn avatar fallbacks into media or 
   const value = buildPostComponents(content(raw));
   assertValid(value);
   assert.equal(gallery(value).length, 0);
+  assert.ok(textOf(value).startsWith("### **plain ([plain](https://www.threads.com/@plain))**"));
   assert.doesNotMatch(textOf(value), /verified:|正在回覆|引用|<t:/);
   const empty = buildPostComponents(content({code, user: {username: "plain"}}));
   assertValid(empty);
-  assert.deepEqual(empty.component.components.map(c => c.type), [10, 10]);
+  assert.deepEqual(empty.component.components.map(c => c.type), [10, 9]);
   assert.equal(gallery(empty).length, 0);
+  for (const postCode of [undefined, "x".repeat(512)]) {
+    const unavailable = buildPostComponents({...content(raw), post: postCode});
+    assertValid(unavailable);
+    assert.deepEqual(unavailable.component.components.at(-1), {
+      type: 10, content: "-# <:fzthreads:1563516195968258058> FzThreads",
+    });
+  }
 });
 
 test("polls and quoted polls retain options, totals, percentages and unavailable-results fallback", () => {
@@ -232,7 +247,7 @@ test("author badges stay ordered and require explicit status flags, as do media 
     const raw = rawPost();
     Object.assign(raw.user, {is_verified: isVerified, text_post_app_has_fediverse_enabled: isFederated});
     const value = buildPostComponents(content(raw));
-    assert.equal(textOf(value).split("\n")[0], `**[Nicko](https://www.threads.com/@nicko948787)**${expected}`);
+    assert.equal(textOf(value).split("\n")[1], `### **Nicko ([nicko948787](https://www.threads.com/@nicko948787))**${expected}`);
     assertValid(value);
   }
   for (const flag of [false, null, undefined, "true", "false", 1]) {
@@ -285,6 +300,7 @@ test("escaped JSON stays below 3000 UTF-8 bytes for long text, spoilers, attachm
 
 test("unsafe media is dropped; code fences and script text cannot escape their context", () => {
   const post = content();
+  post.authorDisplayName = "**name**\n## heading <tag>";
   post.authorIcon = "javascript:bad";
   post.images = ["javascript:bad", "file:///private", "https://user:pass@example.com/image.png",
     `https://example.com/${"x".repeat(2048)}`, "https://example.com/good.jpg"]
@@ -294,6 +310,7 @@ test("unsafe media is dropped; code fences and script text cannot escape their c
   post.textAttachment = post.textAttachment.replace(/\|\|/g, "\\|\\|");
   const value = buildPostComponents(post);
   assertValid(value);
+  assert.ok(textOf(value).includes("### **\\*\\*name\\*\\* \\#\\# heading \\<tag\\> ([nicko948787]"));
   assert.deepEqual(gallery(value).map(item => item.media.url), ["https://example.com/good.jpg"]);
   const attachment = value.component.components.filter(c => c.type === 10).find(c => c.content.startsWith("```"));
   assert.ok(attachment && attachment.type === 10);

@@ -7,7 +7,7 @@ Forked from [milanmdev/fixthreads](https://github.com/milanmdev/fixthreads), wit
 ## Features
 
 - Improved metadata rendering for Threads links
-- Discord Components v2 post previews with author/avatar, verification badge, topic tag, engagement counts, replies, quotes, text attachments, polls, and mixed image/video galleries in their original order
+- Discord Components v2 post previews with the topic tag above an inline avatar/name/account heading, verification badge, engagement counts, replies, quotes, text attachments, polls, mixed image/video galleries in their original order, and an original-post link button beside the footer
 - Native Discord text and media spoilers, including spoilers in quoted posts
 - Automatically upload Threads inline stickers/GIFs as Discord application emojis, with a persistent cache and background uploads
 - Legacy Mastodon-compatible previews on `l.fzthreads.com`; this host never includes a Components v2 payload (including profiles)

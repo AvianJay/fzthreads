@@ -8,6 +8,7 @@ import {
   componentJson,
   componentScript,
   discordTextFormatter,
+  escapeMarkdown,
   formatDiscordText,
   markdownLink,
   truncateText,
@@ -78,7 +79,7 @@ export function buildPostComponents(content: ContentProps): ComponentEmbed {
   const displayName = content.authorDisplayName ||
     formatThreadsAuthorName(content.authorName, username).replace(` (@${username})`, "");
   const badges = authorBadges(content);
-  const author = `**${markdownLink(truncateText(displayName, 128), profileUrl)}**` +
+  const author = `**${escapeMarkdown(truncateText(displayName.replace(/\s+/g, " ").trim(), 128))} (${markdownLink(username, profileUrl)})**` +
     (badges ? ` ${badges}` : "");
   const avatarEmoji = content.avatarEmoji && content.discordEmojis?.[content.avatarEmoji.key];
   const avatarMarkup = avatarEmoji && /^\d{1,20}$/.test(avatarEmoji.id) &&
@@ -86,15 +87,15 @@ export function buildPostComponents(content: ContentProps): ComponentEmbed {
     ? `<${avatarEmoji.animated ? "a" : ""}:${avatarEmoji.name}:${avatarEmoji.id}>`
     : "";
   const topic = content.topicTag?.trim();
-  const handle = markdownLink(username, profileUrl) + (topic
-    ? ` > ${markdownLink(truncateText(topic, 80), `https://www.threads.com/search?q=${encodeURIComponent(topic)}`)}` : "");
+  const topicLink = topic
+    ? markdownLink(truncateText(topic, 80), `https://www.threads.com/search?q=${encodeURIComponent(topic)}`) : "";
   const counts = [content.likeCount, content.replyCount, content.repostCount, content.sendCount];
   const stats = ["❤️", "💬", "🔄", "✈️"].flatMap((emoji, i) => {
     const count = counts[i];
     return typeof count === "number" && Number.isFinite(count) && count >= 0
       ? [`${emoji} ${formatNumber(count)}`] : [];
   }).join(" ") || formatDiscordText(content.oembedStat || "", 200);
-  const headingContent = `${avatarMarkup ? `## ${avatarMarkup} ` : ""}${author}\n${handle}${stats ? `\n\n**${stats}**` : ""}`;
+  const headingContent = `${avatarMarkup && topicLink ? `${topicLink}\n` : ""}### ${avatarMarkup ? `${avatarMarkup} ` : ""}${author}${stats ? `\n\n**${stats}**` : ""}`;
   const heading: TextDisplay = {type: 10, content: headingContent};
   const reply = content.replyToUsername
     ? `⤴️ 正在回覆 ${markdownLink(content.replyToUsername, getThreadsUrl(content.replyToUsername))}` : "";
@@ -116,6 +117,13 @@ export function buildPostComponents(content: ContentProps): ComponentEmbed {
   const timestamp = content.publishedTime ? Date.parse(content.publishedTime) : NaN;
   const footer = "-# <:fzthreads:1563516195968258058> FzThreads" +
     (Number.isFinite(timestamp) ? ` | <t:${Math.floor(timestamp / 1000)}:f>` : "");
+  const postUrl = content.post ? publicHttpUrl(getThreadsUrl(username, content.post), 512) : undefined;
+  const footerText: TextDisplay = {type: 10, content: footer};
+  const footerComponent: DiscordComponent = postUrl
+    ? {type: 9, components: [footerText], accessory: {
+      type: 2, style: 5, url: postUrl, emoji: {id: "1566276984466579537"},
+    }}
+    : footerText;
   const media = postMedia(content);
   const avatar = publicHttpUrl(content.authorIcon, 2048);
 
@@ -131,11 +139,12 @@ export function buildPostComponents(content: ContentProps): ComponentEmbed {
       : includeAvatar && avatar
       ? [{type: 9, components: text, accessory: {type: 11, media: {url: avatar}}}]
       : [...text];
+    if (!avatarMarkup && topicLink) components.unshift({type: 10, content: topicLink});
     if (attachmentBody) {
       components.push({type: 14, divider: true, spacing: 1}, {type: 10, content: attachmentBody});
     }
     if (mediaLimit > 0) components.push({type: 12, items: media.slice(0, mediaLimit)});
-    components.push({type: 10, content: footer});
+    components.push(footerComponent);
     return {component: {type: 17, accent_color: 0, components}};
   };
   const fits = (payload: ComponentEmbed) =>
