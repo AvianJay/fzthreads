@@ -75,12 +75,15 @@ function shareTextBudget(lengths: number[], budget: number): number[] {
 
 export function buildPostComponents(content: ContentProps): ComponentEmbed {
   const username = normalizeThreadsUsername(content.username);
-  const profileUrl = getThreadsUrl(username);
-  const displayName = content.authorDisplayName ||
-    formatThreadsAuthorName(content.authorName, username).replace(` (@${username})`, "");
+  const profileLink = markdownLink(username, getThreadsUrl(username));
+  const displayName = (content.authorDisplayName || (content.authorName
+    ? formatThreadsAuthorName(content.authorName, username).replace(` (@${username})`, "")
+    : "")).replace(/\s+/g, " ").trim();
+  const authorLabel = displayName && displayName !== username
+    ? `${escapeMarkdown(truncateText(displayName, 128))} (${profileLink})`
+    : profileLink;
   const badges = authorBadges(content);
-  const author = `**${escapeMarkdown(truncateText(displayName.replace(/\s+/g, " ").trim(), 128))} (${markdownLink(username, profileUrl)})**` +
-    (badges ? ` ${badges}` : "");
+  const author = `**${authorLabel}**${badges ? ` ${badges}` : ""}`;
   const avatarEmoji = content.avatarEmoji && content.discordEmojis?.[content.avatarEmoji.key];
   const avatarMarkup = avatarEmoji && /^\d{1,20}$/.test(avatarEmoji.id) &&
     /^[A-Za-z0-9_]{2,32}$/.test(avatarEmoji.name)

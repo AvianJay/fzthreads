@@ -165,7 +165,7 @@ test("text-only and incomplete posts do not turn avatar fallbacks into media or 
   const value = buildPostComponents(content(raw));
   assertValid(value);
   assert.equal(gallery(value).length, 0);
-  assert.ok(textOf(value).startsWith("### **plain ([plain](https://www.threads.com/@plain))**"));
+  assert.ok(textOf(value).startsWith("### **[plain](https://www.threads.com/@plain)**"));
   assert.doesNotMatch(textOf(value), /verified:|正在回覆|引用|<t:/);
   const empty = buildPostComponents(content({code, user: {username: "plain"}}));
   assertValid(empty);
