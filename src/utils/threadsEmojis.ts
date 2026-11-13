@@ -39,11 +39,30 @@ export function readInlineEmoji(fragment: any): Pick<InlineEmojiProps, "key" | "
   return {key: createHash("sha256").update(identity).digest("hex").slice(0, 24), url};
 }
 
+export function readCustomLike(value: any): CustomLikeProps | undefined {
+  if (value?.type === "EMOJI" && typeof value.emoji === "string" &&
+    value.emoji.trim() && value.emoji.length <= 64) {
+    return {emoji: value.emoji.trim()};
+  }
+  if (value?.type !== "STICKER") return;
+  const url = emojiImageUrl(value.sticker_url);
+  if (!url) return;
+  // GIPHY rotates CDN hosts and tracking path segments. Reuse the same key
+  // as an inline sticker, including when the same GIF appears in the body.
+  const id = new URL(url).hostname.endsWith(".giphy.com") || new URL(url).hostname === "giphy.com"
+    ? new URL(url).pathname.match(/^\/media\/(?:v1\.[^/]+\/)?([A-Za-z0-9]+)\//)?.[1]
+    : undefined;
+  const sticker = readInlineEmoji({inline_sticker_fragment: {sticker_url: url, sticker_id: id}});
+  return sticker ? {sticker} : undefined;
+}
+
 export function postEmojis(post: ContentProps): EmojiSourceProps[] {
+  const avatar = post.avatarEmoji || avatarEmojiSource(post.authorIcon);
   return [
+    ...(avatar ? [{...avatar, priority: 0 as const}] : []),
+    ...(post.customLike?.sticker ? [{...post.customLike.sticker, priority: 1 as const}] : []),
     ...(post.emojis || []),
     ...(post.textAttachmentEmojis || []),
     ...(post.quotedPost?.emojis || []),
-    ...(post.avatarEmoji ? [post.avatarEmoji] : []),
   ];
 }

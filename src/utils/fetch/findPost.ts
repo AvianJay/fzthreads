@@ -6,7 +6,7 @@ import {promisify} from "node:util";
 import { login, refreshToken } from "./igLogin";
 import {debugLog} from "../debugLog";
 import {readPoll} from "../poll";
-import {readInlineEmoji} from "../threadsEmojis";
+import {readCustomLike, readInlineEmoji} from "../threadsEmojis";
 import {
   Deadline,
   GRAPHQL_POST_MS,
@@ -26,7 +26,7 @@ import {
 
 const THREADS_ICON_URL = "/favicon.png";
 const THREADS_APP_ID = "238260118697367";
-const THREADS_POST_PAGE_DOC_ID = "35925052163752604";
+const THREADS_POST_PAGE_DOC_ID = "40207016378911804";
 const THREADS_LEGACY_POST_DOC_ID = "7448594591874178";
 const THREADS_DEFAULT_LSD = "hgmSkqDnLNFckqa7t1vJdn";
 const THREADS_BROWSER_USER_AGENT =
@@ -172,8 +172,18 @@ function getStringMatch(text: string, pattern: RegExp): string | undefined {
   return text.match(pattern)?.[1];
 }
 
+export function normalizeThreadsPostResponse(response: any): any {
+  const media = response?.data?.media;
+  if (!media || typeof media.code !== "string" || !media.user) return response;
+  // TargetQuery includes new metadata (custom_like) absent from DirectQuery.
+  // Keep the existing parser and legacy-response fallback on a common shape.
+  return {...response, data: {...response.data, data: {
+    edges: [{node: {thread_items: [{post: media}]}}],
+  }}};
+}
+
 function parseThreadsGraphQL(text: string): any {
-  return JSON.parse(text.replace(/^\s*for\s*\(;;\);\s*/, ""));
+  return normalizeThreadsPostResponse(JSON.parse(text.replace(/^\s*for\s*\(;;\);\s*/, "")));
 }
 
 function getJazoest(token: string): string {
@@ -346,7 +356,7 @@ async function executePostQueryWithCookie(
     __spin_t: "",
     __crn: "comet.barcelonawebloggedout.BarcelonaLoggedOutFeedColumnRoute",
     fb_api_caller_class: "RelayModern",
-    fb_api_req_friendly_name: "BarcelonaPostPageDirectQuery",
+    fb_api_req_friendly_name: "BarcelonaPostPageTargetQuery",
     server_timestamps: "true",
     variables: getPostPageVariables(
       postID,
@@ -356,7 +366,7 @@ async function executePostQueryWithCookie(
   };
 
   try {
-    const response = await fetch(`${origin}/graphql/query`, {
+    const response = await fetch(`${origin}/api/graphql`, {
       agent: THREADS_HTTPS_AGENT,
       method: "POST",
       signal: signalFor(deadline, GRAPHQL_POST_MS),
@@ -380,13 +390,13 @@ async function executePostQueryWithCookie(
         Priority: "u=1, i",
         "X-Asbd-Id": "359341",
         ...(csrfToken ? {"X-Csrftoken": csrfToken} : {}),
-        "X-Fb-Friendly-Name": "BarcelonaPostPageDirectQuery",
+        "X-Fb-Friendly-Name": "BarcelonaPostPageTargetQuery",
         "X-Fb-Lsd": lsd,
         "X-Ig-App-Id": THREADS_APP_ID,
         ...(loggedInUserId === "0"
           ? {"X-Logged-Out-Threads-Migrated-Request": "true"}
           : {}),
-        "X-Root-Field-Name": "xdt_api__v1__text_feed__media_id__replies__connection",
+        "X-Root-Field-Name": "media",
         "X-Web-Session-Id": webSessionID,
         ...(authorization ? {Authorization: authorization} : {}),
         ...(effectiveCookieHeader ? {Cookie: effectiveCookieHeader} : {}),
@@ -465,7 +475,7 @@ async function executeThreadsPostPageQueryWithCurl({
     String(curlMaxTimeSeconds),
     "--request",
     "POST",
-    `${origin}/graphql/query`,
+    `${origin}/api/graphql`,
     "--header",
     "Accept: */*",
     "--header",
@@ -503,7 +513,7 @@ async function executeThreadsPostPageQueryWithCurl({
     "--header",
     "X-Asbd-Id: 359341",
     "--header",
-    "X-Fb-Friendly-Name: BarcelonaPostPageDirectQuery",
+    "X-Fb-Friendly-Name: BarcelonaPostPageTargetQuery",
     "--header",
     `X-Fb-Lsd: ${lsd}`,
     "--header",
@@ -511,7 +521,7 @@ async function executeThreadsPostPageQueryWithCurl({
     "--header",
     "X-Logged-Out-Threads-Migrated-Request: true",
     "--header",
-    "X-Root-Field-Name: xdt_api__v1__text_feed__media_id__replies__connection",
+    "X-Root-Field-Name: media",
     "--data-raw",
     encodeFormBody(details),
     "--write-out",
@@ -582,35 +592,57 @@ async function executeThreadsPostPageQueryWithCurl({
 export function getPostPageVariables(postID: string, isLoggedIn = false): string {
   return JSON.stringify({
     postID,
-    sort_order: "TOP",
+    __relay_internal__pv__BarcelonaHasCommunityPermalinkPivotsrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasPodcastV2Consumptionrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasPodcastV2Productionrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasInsightsPermalinkUFIrelayprovider: false,
     __relay_internal__pv__BarcelonaIsLoggedInrelayprovider: isLoggedIn,
-    __relay_internal__pv__BarcelonaHasPostAuthorNotifControlsrelayprovider:
-      true,
-    __relay_internal__pv__BarcelonaShouldShowFediverseM1Featuresrelayprovider:
-      true,
-    __relay_internal__pv__BarcelonaHasInlineReplyComposerrelayprovider: false,
+    __relay_internal__pv__BarcelonaShouldShowFediverseM1Featuresrelayprovider: true,
     __relay_internal__pv__BarcelonaHasDearAlgoConsumptionrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasMetaAiContentAttachmentsrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasMWRConsumptionrelayprovider: false,
+    __relay_internal__pv__BarcelonaShouldFetchPostAuthorFullNamerelayprovider: true,
+    __relay_internal__pv__BarcelonaMessagesHasLiveChatMessagingrelayprovider: false,
     __relay_internal__pv__BarcelonaHasEventBadgerelayprovider: false,
-    __relay_internal__pv__BarcelonaIsSearchDiscoveryEnabledrelayprovider:
-      false,
+    __relay_internal__pv__BarcelonaMessagingHasMetaAIBotrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasMembersOnlyReplyConsumptionrelayprovider: true,
+    __relay_internal__pv__BarcelonaGenAIRepliesEnabledrelayprovider: false,
+    __relay_internal__pv__BarcelonaIsSearchDiscoveryEnabledrelayprovider: false,
     __relay_internal__pv__BarcelonaHasCommunitiesrelayprovider: true,
     __relay_internal__pv__BarcelonaHasGameScoreSharerelayprovider: true,
     __relay_internal__pv__BarcelonaHasPublicViewCountCardrelayprovider: true,
-    __relay_internal__pv__BarcelonaHasCommunityEntityCardrelayprovider: false,
-    __relay_internal__pv__BarcelonaHasScorecardCommunityrelayprovider: false,
-    __relay_internal__pv__BarcelonaHasMusicrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasCommunityEmojiUpdateCardrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasCommunityEntityCardrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasCommunityIntroCardrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasCommunityChampionCardrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasCommunityFounderCardrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasScorecardCommunityrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasSportTeamAllegianceCardrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasStitchedAttachmentrelayprovider: false,
     __relay_internal__pv__BarcelonaHasNewspaperLinkStylerelayprovider: false,
-    __relay_internal__pv__BarcelonaHasMessagingrelayprovider: false,
-    __relay_internal__pv__BarcelonaHasGhostPostEmojiActivationrelayprovider:
-      false,
+    __relay_internal__pv__BarcelonaHasMessagingrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasProfileUpdatePostrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasLiveChatHostlessUIrelayprovider: true,
     __relay_internal__pv__BarcelonaOptionalCookiesEnabledrelayprovider: true,
-    __relay_internal__pv__BarcelonaHasDearAlgoWebProductionrelayprovider: false,
+    __relay_internal__pv__BarcelonaShouldFulfillLightboxQueryrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasUnseenRepliesrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasWebFaviconsrelayprovider: true,
     __relay_internal__pv__BarcelonaIsCrawlerrelayprovider: false,
-    __relay_internal__pv__BarcelonaHasCommunityTopContributorsrelayprovider:
-      false,
-    __relay_internal__pv__BarcelonaCanSeeSponsoredContentrelayprovider: false,
-    __relay_internal__pv__BarcelonaShouldShowFediverseM075Featuresrelayprovider:
-      false,
+    __relay_internal__pv__BarcelonaHasDearAlgoWebProductionrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasCommunityTopContributorsrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasTopLevelSaveButtonrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasCustomLikesConsumptionrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasViewerRepliedrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasPrivateRepliesDeprecationrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasGhostPostEmojiActivationrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasGhostPostProductionrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasKeyboardShortcutsrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasSaveCountrelayprovider: false,
+    __relay_internal__pv__BarcelonaHasNewsletterLinkPreviewrelayprovider: false,
+    __relay_internal__pv__BarcelonaIsLoggedOutShareTestEnabledrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasPodcastTranscriptConsumptionrelayprovider: true,
+    __relay_internal__pv__BarcelonaHasPublicViewCountShareCardrelayprovider: true,
+    __relay_internal__pv__BarcelonaShouldShowFediverseM075Featuresrelayprovider: true,
     __relay_internal__pv__BarcelonaIsInternalUserrelayprovider: false,
   });
 }
@@ -1027,7 +1059,7 @@ async function executeThreadsPostPageQuery(
     ...(sjsp ? {__sjsp: sjsp} : {}),
     __crn: "comet.barcelonawebloggedout.BarcelonaLoggedOutFeedColumnRoute",
     fb_api_caller_class: "RelayModern",
-    fb_api_req_friendly_name: "BarcelonaPostPageDirectQuery",
+    fb_api_req_friendly_name: "BarcelonaPostPageTargetQuery",
     server_timestamps: "true",
     variables: getPostPageVariables(
       postID,
@@ -1038,7 +1070,7 @@ async function executeThreadsPostPageQuery(
 
   const sendPostPageQuery = async (cookieValue?: string) => {
     const origin = `https://${targetHost}`;
-    const response = await fetch(`${origin}/graphql/query`, {
+    const response = await fetch(`${origin}/api/graphql`, {
       agent: THREADS_HTTPS_AGENT,
       method: "POST",
       signal: signalFor(deadline, GRAPHQL_POST_MS),
@@ -1065,14 +1097,14 @@ async function executeThreadsPostPageQuery(
           ? {"X-Bloks-Version-Id": webBloksVersionId}
           : {}),
         ...(effectiveCsrfToken ? {"X-Csrftoken": effectiveCsrfToken} : {}),
-        "X-Fb-Friendly-Name": "BarcelonaPostPageDirectQuery",
+        "X-Fb-Friendly-Name": "BarcelonaPostPageTargetQuery",
         "X-Fb-Lsd": lsd,
         "X-Ig-App-Id": THREADS_APP_ID,
         ...(!dtsg && loggedInUserId === "0"
           ? {"X-Logged-Out-Threads-Migrated-Request": "true"}
           : {}),
         "X-Root-Field-Name":
-          "xdt_api__v1__text_feed__media_id__replies__connection",
+          "media",
         "X-Web-Session-Id": webSessionID,
         ...(authorization ? {Authorization: authorization} : {}),
         ...(cookieValue ? {Cookie: cookieValue} : {}),
@@ -1436,6 +1468,14 @@ function hasModernPostData(responseJson: any, postCode: string): boolean {
   );
 }
 
+export function hasCustomLikeMetadata(response: any, postCode: string): boolean {
+  const normalized = normalizeThreadsPostResponse(response);
+  const info = normalized?.data?.data?.edges?.[0]?.node?.thread_items
+    ?.find((item: any) => item?.post?.code === postCode)?.post?.text_post_app_info;
+  // null is a known ordinary heart; absent means the query omitted the field.
+  return Boolean(info && Object.prototype.hasOwnProperty.call(info, "custom_like"));
+}
+
 export async function enrichPostPoll(
   responseJson: any,
   postCode: string,
@@ -1548,7 +1588,8 @@ async function loadPost(post: string): Promise<Omit<ContentProps, "userAgent"> |
 
     if (
       hasPostData(anonymousResult) &&
-      hasModernPostData(anonymousResult, post)
+      hasModernPostData(anonymousResult, post) &&
+      (!loginCookieHeader || hasCustomLikeMetadata(anonymousResult, post))
     ) {
       // Keep the anonymous post available if poll enrichment outlives the deadline.
       directSettled = {source: "direct", result: anonymousResult, hasData: true};
@@ -1594,9 +1635,10 @@ async function loadPost(post: string): Promise<Omit<ContentProps, "userAgent"> |
 
       return {
         source: "direct" as const,
-        result: cookieResult || anonymousResult,
+        result: hasPostData(cookieResult) ? cookieResult : anonymousResult,
         hasData:
-          hasPostData(cookieResult) && hasModernPostData(cookieResult, post),
+          (hasPostData(cookieResult) && hasModernPostData(cookieResult, post)) ||
+          (hasPostData(anonymousResult) && hasModernPostData(anonymousResult, post)),
       };
     }
 
@@ -1816,6 +1858,7 @@ export function buildContentFromResponse(
   post: string,
   postID: string
 ): Omit<ContentProps, "userAgent"> | false {
+  fetchThreadsAPIJson = normalizeThreadsPostResponse(fetchThreadsAPIJson);
   /* Handle Post Finding */
   writeRuntimeDebug("findPost:postProcessing:start", {post});
   const thread_items =
@@ -1830,6 +1873,15 @@ export function buildContentFromResponse(
   if (postIndex === -1) return false;
   const postObj = thread_items[postIndex];
   const postAppInfo = postObj.post.text_post_app_info || {};
+  const customLike = readCustomLike(postAppInfo.custom_like);
+  writeRuntimeDebug("findPost:customLike", {
+    post,
+    hasMetadata: Object.prototype.hasOwnProperty.call(postAppInfo, "custom_like"),
+    hasCustomLike: Boolean(customLike),
+    customLikeType: typeof postAppInfo.custom_like?.type === "string"
+      ? postAppInfo.custom_like.type : undefined,
+    hasStickerUrl: typeof postAppInfo.custom_like?.sticker_url === "string",
+  });
   const publishedTime =
     typeof postObj.post.taken_at === "number"
       ? new Date(postObj.post.taken_at * 1000).toISOString()
@@ -2033,6 +2085,7 @@ export function buildContentFromResponse(
   );
 
   let returnJson = {
+    customLike,
     description,
     caption,
     replyToUsername,

@@ -257,6 +257,41 @@ test("a normal avatar upload failure keeps the preview and uses the fallback thu
   assert.equal(prepared.avatarEmoji?.key, avatar.key);
 });
 
+test("normal and preload uploads prioritize avatar, custom like, then inline stickers", async t => {
+  for (const preload of [false, true]) {
+    const {cache, mock} = await setup(t);
+    const post = content();
+    post.avatarEmoji = {...source(2), circle: true};
+    post.customLike = {sticker: source(3)};
+    post.emojis = [{...source(1), offset: 0, length: 1}];
+    const first = await preparePostEmojisWithCache(post, cache, preload, 900);
+    assert.ok(first.discordEmojis?.[key(2)]);
+    if (!preload) assert.equal(first.discordEmojis?.[key(3)], undefined);
+    const ready = await cache.prepare(postEmojis(post), true);
+    assert.deepEqual(mock.emojis.map(emoji => emoji.name), [2, 3, 1].map(i => `ft_${key(i)}`));
+    assert.ok(ready[key(2)] && ready[key(3)] && ready[key(1)]);
+    assert.equal(mock.count("POST"), 3);
+  }
+});
+
+test("new avatars and likes overtake queued body stickers and shared uploads are promoted", async t => {
+  const {cache, mock} = await setup(t);
+  const started = deferred();
+  const release = deferred();
+  let first = true;
+  mock.beforeCreate = async () => {
+    if (first) {first = false; started.resolve(); await release.promise;}
+  };
+  const older = cache.prepare([source(1), source(2), source(3)], true);
+  await started.promise;
+  const like = cache.prepare([{...source(3), priority: 1}], true);
+  const avatar = cache.prepare([{...source(4), circle: true}], true);
+  release.resolve();
+  await Promise.all([older, like, avatar]);
+  assert.deepEqual(mock.emojis.map(emoji => emoji.name), [1, 4, 3, 2].map(i => `ft_${key(i)}`));
+  assert.equal(mock.count("POST"), 4);
+});
+
 test("CV2 omits only missing emoji spans in captions, quotes and attachments", () => {
   const raw: any = example();
   raw.text_post_app_info.text_fragments.fragments = [

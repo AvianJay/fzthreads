@@ -8,6 +8,7 @@ import {
   componentJson,
   componentScript,
   discordTextFormatter,
+  discordEmojiMarkup,
   escapeMarkdown,
   formatDiscordText,
   markdownLink,
@@ -85,15 +86,16 @@ export function buildPostComponents(content: ContentProps): ComponentEmbed {
   const badges = authorBadges(content);
   const author = `**${authorLabel}**${badges ? ` ${badges}` : ""}`;
   const avatarEmoji = content.avatarEmoji && content.discordEmojis?.[content.avatarEmoji.key];
-  const avatarMarkup = avatarEmoji && /^\d{1,20}$/.test(avatarEmoji.id) &&
-    /^[A-Za-z0-9_]{2,32}$/.test(avatarEmoji.name)
-    ? `<${avatarEmoji.animated ? "a" : ""}:${avatarEmoji.name}:${avatarEmoji.id}>`
-    : "";
+  const avatarMarkup = discordEmojiMarkup(avatarEmoji);
+  const customLike = content.customLike;
+  const likeMarkup = customLike?.sticker
+    ? discordEmojiMarkup(content.discordEmojis?.[customLike.sticker.key])
+    : customLike?.emoji ? escapeMarkdown(customLike.emoji) : "";
   const topic = content.topicTag?.trim();
   const topicLink = topic
     ? markdownLink(truncateText(topic, 80), `https://www.threads.com/search?q=${encodeURIComponent(topic)}`) : "";
   const counts = [content.likeCount, content.replyCount, content.repostCount, content.sendCount];
-  const stats = ["❤️", "💬", "🔄", "✈️"].flatMap((emoji, i) => {
+  const stats = [likeMarkup || "❤️", "💬", "🔄", "✈️"].flatMap((emoji, i) => {
     const count = counts[i];
     return typeof count === "number" && Number.isFinite(count) && count >= 0
       ? [`${emoji} ${formatNumber(count)}`] : [];

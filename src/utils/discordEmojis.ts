@@ -67,7 +67,8 @@ export class DiscordEmojiCache {
   private readonly deleting = new Set<string>();
   private readonly pins = new Map<string, number>();
   private readonly failures = new Map<string, number>();
-  private tail: Promise<unknown> = Promise.resolve();
+  private readonly queue: {priority: number; key?: string; run: () => Promise<void>}[] = [];
+  private working = false;
   private loaded = false;
   private syncedAt = -Infinity;
   private nextRequestAt = 0;
@@ -87,11 +88,28 @@ export class DiscordEmojiCache {
     this.sleep = options.sleep || (async ms => {await delay(ms);});
   }
 
-  private enqueue<T>(work: () => Promise<T>): Promise<T> {
-    const result = this.tail.then(work);
-    // A failed image must not poison the rest of the upload/delete queue.
-    this.tail = result.catch(() => {});
+  private enqueue<T>(work: () => Promise<T>, priority = 3, key?: string): Promise<T> {
+    const result = new Promise<T>((resolve, reject) => {
+      this.queue.push({priority, key, run: async () => {
+        // A failed image must not poison the rest of the upload/delete queue.
+        try {resolve(await work());} catch (error) {reject(error);}
+      }});
+    });
+    if (!this.working) {
+      this.working = true;
+      queueMicrotask(() => {void this.drain();});
+    }
     return result;
+  }
+
+  private async drain(): Promise<void> {
+    while (this.queue.length) {
+      // Stable sorting keeps FIFO within each priority. In-flight I/O is not
+      // interrupted; newly queued avatars jump ahead of pending body stickers.
+      this.queue.sort((a, b) => a.priority - b.priority);
+      await this.queue.shift()!.run();
+    }
+    this.working = false;
   }
 
   private cached(sources: Source[]): Record<string, DiscordEmojiProps> {
@@ -144,8 +162,13 @@ export class DiscordEmojiCache {
   }
 
   private schedule(source: Source): Promise<void> {
+    const priority = source.circle ? 0 : source.priority ?? 2;
     const running = this.inflight.get(source.key);
-    if (running) return running;
+    if (running) {
+      const queued = this.queue.find(item => item.key === source.key);
+      if (queued) queued.priority = Math.min(queued.priority, priority);
+      return running;
+    }
     if (this.entries.has(source.key) && !this.deleting.has(source.key) &&
       this.now() - this.syncedAt < SYNC_INTERVAL_MS) {
       return Promise.resolve();
@@ -170,7 +193,7 @@ export class DiscordEmojiCache {
       this.failures.delete(source.key);
       this.dirty = true;
       await this.persist();
-    }).catch(error => {
+    }, priority, source.key).catch(error => {
       // Reconcile before retrying: Discord may have created an emoji even if
       // the connection died before its response arrived. Names are stable.
       this.syncedAt = -Infinity;
@@ -320,7 +343,7 @@ export class DiscordEmojiCache {
   async flush(): Promise<void> {
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = undefined;
-    await this.enqueue(() => this.persist());
+    await this.enqueue(() => this.persist(), Infinity);
   }
 }
 
@@ -364,10 +387,10 @@ export async function preparePostEmojisWithCache(
   avatarTimeoutMs = avatarWaitMs()
 ): Promise<ContentProps> {
   const avatarEmoji = post.avatarEmoji || avatarEmojiSource(post.authorIcon);
-  const inlineSources = postEmojis(post).filter(source => source.key !== avatarEmoji?.key);
+  const backgroundSources = postEmojis(post).filter(source => source.key !== avatarEmoji?.key);
 
   if (preload) {
-    const sources = avatarEmoji ? [...inlineSources, avatarEmoji] : inlineSources;
+    const sources = avatarEmoji ? [avatarEmoji, ...backgroundSources] : backgroundSources;
     return {
       ...post,
       avatarEmoji,
@@ -375,18 +398,19 @@ export async function preparePostEmojisWithCache(
     };
   }
 
-  // Enqueue the avatar first. Inline stickers remain a background operation,
+  // Enqueue avatar > custom like > inline stickers, for normal and preload
+  // requests alike. Custom likes and inline stickers stay in the background,
   // while a warm or fast avatar hit can still be included in this response.
   const avatarTask = avatarEmoji
     ? cache.prepare([avatarEmoji], true)
     : Promise.resolve<Record<string, DiscordEmojiProps>>({});
   void avatarTask.catch(() => {});
-  const inlineResult = await cache.prepare(inlineSources, false);
+  const backgroundResult = await cache.prepare(backgroundSources, false);
   const avatarResult = await resolveAvatarWithin(avatarTask, avatarTimeoutMs);
   return {
     ...post,
     avatarEmoji,
-    discordEmojis: {...inlineResult, ...avatarResult},
+    discordEmojis: {...backgroundResult, ...avatarResult},
   };
 }
 

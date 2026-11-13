@@ -10,6 +10,7 @@ Forked from [milanmdev/fixthreads](https://github.com/milanmdev/fixthreads), wit
 - Discord Components v2 post previews with the topic tag above an inline avatar/name/account heading, verification badge, engagement counts, replies, quotes, text attachments, polls, mixed image/video galleries in their original order, and an original-post link button beside the footer
 - Native Discord text and media spoilers, including spoilers in quoted posts
 - Automatically upload Threads inline stickers/GIFs as Discord application emojis, with a persistent cache and background uploads
+- Show a post's custom like sticker/GIF (or Unicode emoji) beside its like count in Discord Components v2
 - Legacy Mastodon-compatible previews on `l.fzthreads.com`; this host never includes a Components v2 payload (including profiles)
 - Better video preview/player metadata
 - Poll previews with options, vote counts, percentages, and ended status in Open Graph and Mastodon-compatible responses
@@ -38,7 +39,7 @@ Set `DISCORD_BOT_TOKEN` in the runtime environment (or your existing local doten
 | `DISCORD_EMOJI_CLEANUP_BATCH_SIZE` | `50` | Number of old managed emojis to remove when capacity is reached |
 | `DISCORD_AVATAR_WAIT_MS` | `900` | Maximum normal-request wait for the author's avatar emoji before falling back to the original thumbnail |
 
-An ordinary post/share request waits up to `DISCORD_AVATAR_WAIT_MS` for the author's avatar emoji, then returns whether its emojis are fully, partially, or not yet cached. Cached emojis appear in CV2; missing emojis and their placeholders are omitted while they upload in the background. The author's avatar is uploaded first as a circular application emoji; if it is slow or fails, the existing avatar thumbnail remains the fallback. Later requests use the uploaded emojis. Concurrent requests share uploads. Captions, quoted captions, text attachments, and their spoiler positions are supported; ordinary Unicode emoji remain unchanged.
+An ordinary post/share request waits up to `DISCORD_AVATAR_WAIT_MS` for the author's avatar emoji, then returns whether its emojis are fully, partially, or not yet cached. Cached emojis appear in CV2; missing emojis and their placeholders are omitted while they upload in the background. Upload priority is **avatar > custom like > inline stickers**, including across concurrent requests and on `/preload`; an in-flight upload is not interrupted. The avatar is circular; if it is slow or fails, the existing avatar thumbnail remains the fallback. A custom like GIF retains its animation and replaces the ordinary heart beside the like count once cached; while missing, the ordinary heart is used. Unicode custom likes need no upload. Later requests use the uploaded emojis. Concurrent requests share uploads. Captions, quoted captions, text attachments, and their spoiler positions are supported; ordinary Unicode emoji remain unchanged.
 
 Append `/preload` to wait for missing emoji uploads, then receive the same preview HTML. A full cache hit returns immediately, including while background cache revalidation is pending:
 

@@ -54,12 +54,18 @@ interface EmojiSourceProps {
   key: string;
   url: string;
   circle?: boolean;
+  priority?: 0 | 1 | 2;
 }
 
 interface DiscordEmojiProps {
   id: string;
   name: string;
   animated: boolean;
+}
+
+interface CustomLikeProps {
+  emoji?: string;
+  sticker?: EmojiSourceProps;
 }
 
 interface ContentProps {
@@ -71,6 +77,7 @@ interface ContentProps {
   emojis?: InlineEmojiProps[];
   textAttachmentEmojis?: InlineEmojiProps[];
   avatarEmoji?: EmojiSourceProps;
+  customLike?: CustomLikeProps;
   discordEmojis?: Record<string, DiscordEmojiProps>;
   title: string;
   images: ImageProps[];

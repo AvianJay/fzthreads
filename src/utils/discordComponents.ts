@@ -19,6 +19,11 @@ export type ComponentEmbed = {
 // This is a byte limit on the escaped JSON, including media URLs and metadata.
 export const COMPONENT_EMBED_MAX_BYTES = 3000;
 
+export function discordEmojiMarkup(emoji?: DiscordEmojiProps): string {
+  return emoji && /^\d{1,20}$/.test(emoji.id) && /^[A-Za-z0-9_]{2,32}$/.test(emoji.name)
+    ? `<${emoji.animated ? "a" : ""}:${emoji.name}:${emoji.id}>` : "";
+}
+
 export function authorBadges(author: {isVerified?: boolean; isFederated?: boolean}): string {
   return [
     author.isVerified === true ? "<:verified:1557576231770128496>" : "",
