@@ -355,9 +355,9 @@ test("disk cache survives restart, reconciles deleted IDs, and recovers uploads 
   assert.equal(mock.count("POST"), 2);
 });
 
-test("capacity evicts 50 least-used managed emojis, retains other emojis and pins the current post", async t => {
+test("capacity evicts eligible least-used managed emojis, retains others and pins the current post", async t => {
   let now = 1800000000000;
-  const {cache, mock} = await setup(t, new DiscordMock(), {limit: 53, now: () => now});
+  const {cache, mock} = await setup(t, new DiscordMock(), {limit: 53, cleanupBatchSize: 50, now: () => now});
   mock.emojis = [{id: "10", name: "keep_me", animated: false}];
   for (let i = 1; i <= 52; i++) {
     now++;
@@ -367,6 +367,7 @@ test("capacity evicts 50 least-used managed emojis, retains other emojis and pin
   await cache.prepare([source(1)], true); // Recently used: retain despite being created first.
   now++;
   const result = await cache.prepare([source(2), source(53)], true); // Pin another old emoji.
+  await cache.flush();
   assert.equal(mock.count("DELETE"), 50);
   assert.ok(mock.emojis.some(emoji => emoji.name === "keep_me"));
   assert.ok(mock.emojis.some(emoji => emoji.name === `ft_${key(1)}`));
@@ -374,18 +375,64 @@ test("capacity evicts 50 least-used managed emojis, retains other emojis and pin
   assert.equal(mock.emojis.length, 4);
 });
 
-test("failed deletions preserve IDs and prevent an upload into a full application", async t => {
+test("failed foreground deletions preserve IDs and prevent an upload into a full application", async t => {
   const {cache, mock, cacheFile} = await setup(t, new DiscordMock(), {limit: 2, cleanupBatchSize: 2});
   await cache.prepare([source(1)], true);
   await cache.prepare([source(2)], true);
-  let deletes = 0;
-  mock.override = (_url, options) => options.method === "DELETE" && ++deletes === 2 ? json({}, 500) : undefined;
+  mock.override = (_url, options) => options.method === "DELETE" ? json({}, 500) : undefined;
   await assert.rejects(cache.prepare([source(3)], true), /HTTP 500/);
   assert.equal(mock.count("POST"), 2);
-  assert.equal(mock.emojis.length, 1);
+  assert.equal(mock.emojis.length, 2);
   const saved = JSON.parse(await fs.readFile(cacheFile, "utf8"));
-  assert.equal(saved.entries.length, 1);
+  assert.equal(saved.entries.length, 2);
   assert.equal(saved.entries[0].id, mock.emojis[0].id);
+});
+
+test("the default batch cleans 200 emojis in the background and leaves unrelated emojis alone", async t => {
+  const {cache, mock} = await setup(t, new DiscordMock(), {limit: 203});
+  mock.emojis = [{id: "10", name: "keep_me", animated: false},
+    ...Array.from({length: 202}, (_, i) => ({id: String(1000 + i), name: `ft_${key(i + 1)}`, animated: false}))];
+  const ready = await cache.prepare([source(203)], true);
+  assert.ok(ready[key(203)]);
+  await cache.flush();
+  assert.equal(mock.count("DELETE"), 200);
+  assert.ok(mock.emojis.some(emoji => emoji.name === "keep_me"));
+  assert.equal(mock.emojis.length, 4);
+});
+
+test("background cleanup does not delay a preload and yields to newly queued avatars", async t => {
+  const {cache, mock} = await setup(t, new DiscordMock(), {limit: 3, cleanupBatchSize: 3});
+  for (let i = 1; i <= 3; i++) await cache.prepare([source(i)], true);
+  const started = deferred();
+  const release = deferred();
+  let deletes = 0;
+  mock.beforeDelete = async () => {
+    if (++deletes === 2) {started.resolve(); await release.promise;}
+  };
+  const ready = await cache.prepare([source(4)], true);
+  assert.ok(ready[key(4)], "only the required first DELETE blocks this upload");
+  await started.promise;
+  const avatar = cache.prepare([{...source(5), circle: true}], true);
+  release.resolve();
+  assert.ok((await avatar)[key(5)]);
+  await cache.flush();
+  const actions = mock.calls.filter(call => ["POST", "DELETE"].includes(call.method)).slice(3);
+  assert.deepEqual(actions.map(call => call.method), ["DELETE", "POST", "DELETE", "POST", "DELETE"]);
+  assert.ok(mock.emojis.some(emoji => emoji.name === `ft_${key(4)}`));
+  assert.ok(mock.emojis.some(emoji => emoji.name === `ft_${key(5)}`));
+});
+
+test("a failed background DELETE retains its cache entry and does not fail an already completed upload", async t => {
+  const {cache, mock, cacheFile} = await setup(t, new DiscordMock(), {limit: 3, cleanupBatchSize: 3});
+  for (let i = 1; i <= 3; i++) await cache.prepare([source(i)], true);
+  let deletes = 0;
+  mock.override = (_url, options) => options.method === "DELETE" && ++deletes === 2 ? json({}, 500) : undefined;
+  assert.ok((await cache.prepare([source(4)], true))[key(4)]);
+  await cache.flush();
+  assert.equal(mock.count("POST"), 4);
+  assert.equal(mock.emojis.length, 3);
+  const saved = JSON.parse(await fs.readFile(cacheFile, "utf8"));
+  assert.deepEqual(saved.entries.map((e: DiscordEmojiProps) => e.id).sort(), mock.emojis.map(e => e.id).sort());
 });
 
 test("a request arriving during deletion waits for a new ID instead of returning the deleting ID", async t => {

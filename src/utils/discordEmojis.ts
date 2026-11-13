@@ -9,6 +9,7 @@ const API = "https://discord.com/api/v10";
 const MANAGED_NAME = /^ft_([a-f0-9]{24})$/;
 const SYNC_INTERVAL_MS = 5 * 60 * 1000;
 const FAILURE_RETRY_MS = 30 * 1000;
+export const DEFAULT_CLEANUP_BATCH_SIZE = 200;
 type Entry = DiscordEmojiProps & {key: string; lastUsed: number};
 type Source = EmojiSourceProps;
 
@@ -69,6 +70,8 @@ export class DiscordEmojiCache {
   private readonly failures = new Map<string, number>();
   private readonly queue: {priority: number; key?: string; run: () => Promise<void>}[] = [];
   private working = false;
+  private cleanupPlan: Entry[] = [];
+  private cleanupQueued = false;
   private loaded = false;
   private syncedAt = -Infinity;
   private nextRequestAt = 0;
@@ -81,7 +84,7 @@ export class DiscordEmojiCache {
     this.applicationId = options.applicationId || "";
     this.cacheFile = options.cacheFile || path.join(process.cwd(), "generated", "discord-emojis.json");
     this.limit = positiveInteger(options.limit, 2000, 2000);
-    this.batchSize = positiveInteger(options.cleanupBatchSize, 50, this.limit);
+    this.batchSize = Math.min(this.limit, positiveInteger(options.cleanupBatchSize, DEFAULT_CLEANUP_BATCH_SIZE, this.limit));
     this.fetch = options.fetch || fetch;
     this.encodeImage = options.encodeImage || encodeEmojiImage;
     this.now = options.now || Date.now;
@@ -291,38 +294,74 @@ export class DiscordEmojiCache {
     await this.persist();
   }
 
-  private async makeRoom(): Promise<void> {
-    while (this.remote.size >= this.limit) {
-      const needed = this.remote.size - this.limit + 1;
-      const candidates = [...this.remote.values()].flatMap(emoji => {
-        const key = emoji.name.match(MANAGED_NAME)?.[1];
-        return key && !this.pins.has(key)
-          ? [{...emoji, key, lastUsed: this.entries.get(key)?.lastUsed || 0}] : [];
-      }).sort((a, b) => a.lastUsed - b.lastUsed);
-      if (candidates.length < needed) throw new DiscordEmojiError("No unused managed emoji slots available", 503);
-      // Only this feature's ft_<hash> namespace is eligible for batch eviction.
-      let removed = 0;
-      try {
-        for (const emoji of candidates) {
-          if (removed >= this.batchSize) break;
-          // New requests can pin a candidate while earlier DELETEs await I/O.
-          if (this.pins.has(emoji.key)) continue;
-          this.deleting.add(emoji.key);
-          try {
-            await this.request(`/applications/${this.applicationId}/emojis/${emoji.id}`, "DELETE");
-            this.remote.delete(emoji.id);
-            if (this.entries.get(emoji.key)?.id === emoji.id) this.entries.delete(emoji.key);
-            this.dirty = true;
-            removed++;
-          } finally {
-            this.deleting.delete(emoji.key);
-          }
-        }
-      } finally {
-        await this.persist();
-      }
-      if (!removed) throw new DiscordEmojiError("No unused managed emoji slots available", 503);
+  private evictionCandidates(): Entry[] {
+    // Never delete an unrelated application emoji, or a source pinned by a
+    // pending request. Recompute after every DELETE because new pins can arrive.
+    return [...this.remote.values()].flatMap(emoji => {
+      const key = emoji.name.match(MANAGED_NAME)?.[1];
+      return key && !this.pins.has(key)
+        ? [{...emoji, key, lastUsed: this.entries.get(key)?.lastUsed || 0}] : [];
+    }).sort((a, b) => a.lastUsed - b.lastUsed);
+  }
+
+  private async deleteManagedEmoji(emoji: Entry): Promise<void> {
+    this.deleting.add(emoji.key);
+    try {
+      await this.request(`/applications/${this.applicationId}/emojis/${emoji.id}`, "DELETE");
+      this.remote.delete(emoji.id);
+      if (this.entries.get(emoji.key)?.id === emoji.id) this.entries.delete(emoji.key);
+      this.dirty = true;
+    } finally {
+      this.deleting.delete(emoji.key);
     }
+  }
+
+  private queueCleanup(candidates: Entry[]): void {
+    const planned = new Map(this.cleanupPlan.map(entry => [entry.id, entry]));
+    for (const entry of candidates) if (!planned.has(entry.id)) planned.set(entry.id, entry);
+    this.cleanupPlan = [...planned.values()].sort((a, b) => a.lastUsed - b.lastUsed).slice(0, this.batchSize);
+    if (this.cleanupQueued || !this.cleanupPlan.length) return;
+    this.cleanupQueued = true;
+    void this.enqueue(async () => {
+      try {
+        const candidate = this.cleanupPlan.shift()!;
+        // Do not extend an old batch to newly uploaded or newly used emojis.
+        // Pending requests and cache hits after selection both protect an ID.
+        if (this.remote.has(candidate.id) && !this.pins.has(candidate.key) &&
+          (this.entries.get(candidate.key)?.lastUsed || 0) <= candidate.lastUsed) {
+          await this.deleteManagedEmoji(candidate);
+        }
+      } catch {
+        // A background failure must not turn a successful upload into an error.
+        this.cleanupPlan = [];
+        this.syncedAt = -Infinity;
+        console.warn("[DiscordEmoji] Background cleanup stopped; will reconcile before retrying");
+      } finally {
+        this.cleanupQueued = false;
+        // One DELETE per low-priority queue item lets new avatars/likes overtake
+        // the rest of a batch, while sharing the normal rate-limit handling.
+        if (this.cleanupPlan.length) this.queueCleanup([]);
+        else await this.persist();
+      }
+    }).catch(() => {});
+  }
+
+  private async makeRoom(): Promise<void> {
+    let removed = 0;
+    const plan = this.remote.size >= this.limit
+      ? this.evictionCandidates().slice(0, this.batchSize) : [];
+    try {
+      // Only free the slots strictly needed by this upload synchronously.
+      while (this.remote.size >= this.limit) {
+        const candidate = this.evictionCandidates()[0];
+        if (!candidate) throw new DiscordEmojiError("No unused managed emoji slots available", 503);
+        await this.deleteManagedEmoji(candidate);
+        removed++;
+      }
+    } finally {
+      if (removed) await this.persist();
+    }
+    if (removed) this.queueCleanup(plan.filter(entry => this.remote.has(entry.id)));
   }
 
   private async persist(): Promise<void> {
@@ -420,7 +459,7 @@ export async function preparePostEmojis(post: ContentProps, preload = false): Pr
     applicationId: process.env.DISCORD_APPLICATION_ID,
     cacheFile: process.env.DISCORD_EMOJI_CACHE_FILE,
     limit: positiveInteger(process.env.DISCORD_EMOJI_CACHE_LIMIT, 2000, 2000),
-    cleanupBatchSize: positiveInteger(process.env.DISCORD_EMOJI_CLEANUP_BATCH_SIZE, 50, 2000),
+    cleanupBatchSize: positiveInteger(process.env.DISCORD_EMOJI_CLEANUP_BATCH_SIZE, DEFAULT_CLEANUP_BATCH_SIZE, 2000),
   });
   return preparePostEmojisWithCache(post, defaultCache, preload);
 }
