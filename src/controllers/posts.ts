@@ -1,7 +1,6 @@
 import express from "express";
-import fetch from "node-fetch";
 import findPost from "../utils/fetch/findPost";
-import {SHARE_RESOLVE_MS} from "../utils/fetch/http";
+import resolveThreadsShareCode from "../utils/fetch/resolveShare";
 import renderActivity from "../utils/renderActivity";
 import renderPlayer from "../utils/renderPlayer";
 import renderSeo from "../utils/renderSeo";
@@ -14,22 +13,6 @@ import {
   isLegacyHost,
   normalizeThreadsPostCode,
 } from "../utils/utils";
-
-const THREADS_HOSTS = new Set([
-  "threads.com",
-  "www.threads.com",
-  "threads.net",
-  "www.threads.net",
-]);
-// Share-code → post-code mappings are stable; cache aggressively.
-const SHARE_CACHE_SUCCESS_TTL_MS = 24 * 60 * 60 * 1000;
-const SHARE_CACHE_FAILURE_TTL_MS = 60 * 1000;
-const MAX_SHARE_CACHE_ENTRIES = 5000;
-const shareCodeCache = new Map<
-  string,
-  {postCode: string | undefined; expiresAt: number}
->();
-const shareCodeInflight = new Map<string, Promise<string | undefined>>();
 
 function getActivityStatusId(post: ContentProps) {
   if (post.activityStatusId) return post.activityStatusId;
@@ -101,58 +84,6 @@ function redirectToOriginalThreadsShare(
   return res.redirect(
     `https://www.threads.com/share/${encodeURIComponent(shareCode)}/`
   );
-}
-
-async function resolveThreadsShareCode(
-  shareCode: string,
-  userAgent: string
-): Promise<string | undefined> {
-  if (!/^[A-Za-z0-9_-]+$/.test(shareCode)) return;
-
-  const cached = shareCodeCache.get(shareCode);
-  if (cached && cached.expiresAt > Date.now()) return cached.postCode;
-
-  const inflight = shareCodeInflight.get(shareCode);
-  if (inflight) return inflight;
-
-  const resolution = (async () => {
-    const response = await fetch(
-      `https://www.threads.com/share/${encodeURIComponent(shareCode)}/`,
-      {
-        method: "HEAD",
-        redirect: "follow",
-        follow: 10,
-        signal: AbortSignal.timeout(SHARE_RESOLVE_MS),
-        headers: userAgent ? {"User-Agent": userAgent} : undefined,
-      }
-    );
-    const resolvedUrl = new URL(response.url);
-
-    if (!THREADS_HOSTS.has(resolvedUrl.hostname.toLowerCase())) return undefined;
-
-    const pathMatch = resolvedUrl.pathname.match(
-      /^\/(?:@[^/]+\/post|t)\/([A-Za-z0-9_-]+)\/?$/
-    );
-    return pathMatch?.[1];
-  })();
-
-  shareCodeInflight.set(shareCode, resolution);
-  try {
-    const postCode = await resolution;
-    const ttl = postCode
-      ? SHARE_CACHE_SUCCESS_TTL_MS
-      : SHARE_CACHE_FAILURE_TTL_MS;
-    shareCodeCache.delete(shareCode);
-    shareCodeCache.set(shareCode, {postCode, expiresAt: Date.now() + ttl});
-    while (shareCodeCache.size > MAX_SHARE_CACHE_ENTRIES) {
-      const oldestKey = shareCodeCache.keys().next().value;
-      if (oldestKey === undefined) break;
-      shareCodeCache.delete(oldestKey);
-    }
-    return postCode;
-  } finally {
-    shareCodeInflight.delete(shareCode);
-  }
 }
 
 function wantsActivityJson(req: express.Request) {
@@ -254,6 +185,13 @@ async function handlePostRequest(
   }
 }
 
+const SHARE_PRELOAD_ERRORS = {
+  resolve: "Unable to resolve Threads share link",
+  fetch_post: "Unable to fetch Threads post",
+  prepare_emojis: "Unable to preload post emojis",
+  render: "Unable to render Threads post",
+};
+
 async function handleShareRequest(
   req: express.Request,
   res: express.Response,
@@ -261,6 +199,7 @@ async function handleShareRequest(
   dependencies: PostDependencies,
   preload = false
 ) {
+  let phase: keyof typeof SHARE_PRELOAD_ERRORS = "resolve";
   try {
     const shareCode = req.params.shareCode;
     if (!shareCode) return next(new HttpError(400, "No share code provided"));
@@ -273,6 +212,7 @@ async function handleShareRequest(
       ? next(new HttpError(502, "Unable to resolve Threads share link"))
       : redirectToOriginalThreadsShare(req, res);
 
+    phase = "fetch_post";
     const post = await dependencies.findPost({
       post: resolvedPost,
       userAgent: req.headers["user-agent"] || "",
@@ -283,10 +223,19 @@ async function handleShareRequest(
     }
 
     if (preload || postEmojis(post).length) res.set("Cache-Control", "no-store");
+    phase = "prepare_emojis";
     const prepared = await dependencies.prepareEmojis(post, preload);
+    phase = "render";
     return sendPostResponse(req, res, prepared);
   } catch (e: unknown) {
-    if (preload) return next(preloadError(e));
+    console.warn("[ThreadsShare] Preview failed", {
+      shareCode: /^[A-Za-z0-9_-]+$/.test(String(req.params.shareCode))
+        ? String(req.params.shareCode) : "[invalid]",
+      phase, preload,
+    });
+    if (preload) return next(e instanceof DiscordEmojiError
+      ? preloadError(e)
+      : new HttpError(502, SHARE_PRELOAD_ERRORS[phase]));
     return redirectToOriginalThreadsShare(req, res);
   }
 }

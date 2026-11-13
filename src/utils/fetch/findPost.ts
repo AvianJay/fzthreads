@@ -120,9 +120,11 @@ function getPageContextCacheKey(
 }
 
 type ThreadsPageContext = {
+  actorId?: string;
   cookieHeader?: string;
   csrfToken?: string;
   csr?: string;
+  dtsg?: string;
   dyn?: string;
   hblp?: string;
   hs?: string;
@@ -168,6 +170,10 @@ function getCount(...values: any[]): number {
 
 function getStringMatch(text: string, pattern: RegExp): string | undefined {
   return text.match(pattern)?.[1];
+}
+
+function parseThreadsGraphQL(text: string): any {
+  return JSON.parse(text.replace(/^\s*for\s*\(;;\);\s*/, ""));
 }
 
 function getJazoest(token: string): string {
@@ -388,27 +394,27 @@ async function executePostQueryWithCookie(
       body: encodeFormBody(details),
     });
 
-    const responseText = await response.text();
+    const responseJson = parseThreadsGraphQL(await response.text());
 
     writeRuntimeDebug("findPost:postPageQuery:cookieOnlyResponse", {
       host: targetHost,
       postID,
       status: response.status,
-      hasPostData: hasPostData(JSON.parse(responseText)),
+      hasPostData: hasPostData(responseJson),
       hasBootstrapCookie: Boolean(bootstrapCookieHeader),
       hasLoggedInUserId: loggedInUserId !== "0",
     });
 
     return {
       host: targetHost,
-      responseJson: JSON.parse(responseText),
+      responseJson,
       status: response.status,
     };
   } catch (e) {
     writeRuntimeDebug("findPost:postPageQuery:cookieOnlyError", {
       host: targetHost,
       postID,
-      message: e instanceof Error ? e.message : String(e),
+      errorName: e instanceof Error ? e.name : undefined,
       hasLoggedInUserId: loggedInUserId !== "0",
     });
     return undefined;
@@ -540,7 +546,7 @@ async function executeThreadsPostPageQueryWithCurl({
       markerIndex >= 0
         ? Number(stdout.slice(markerIndex + statusMarker.length).trim()) || 0
         : 0;
-    const responseJson = JSON.parse(responseText);
+    const responseJson = parseThreadsGraphQL(responseText);
 
     writeRuntimeDebug("findPost:postPageQuery:curlResponse", {
       host: targetHost,
@@ -777,9 +783,15 @@ async function fetchThreadsPageContext(
       getStringMatch(postPageHtml, /"haste_session":"([^"]+)"/);
 
     return {
+      actorId: usedExternalCookie
+        ? getStringMatch(postPageHtml, /"NON_FACEBOOK_USER_ID"\s*:\s*"?([1-9]\d*)\b/)
+        : undefined,
       cookieHeader: cookieHeader || undefined,
       csrfToken,
       csr: getStringMatch(postPageHtml, /"__csr":"([^"]+)"/),
+      dtsg: usedExternalCookie
+        ? getStringMatch(postPageHtml, /"DTSGInitialData",\s*\[\],\s*\{\s*"token":"([^"]+)"/)
+        : undefined,
       dyn: getStringMatch(postPageHtml, /"__dyn":"([^"]+)"/),
       hblp: getStringMatch(postPageHtml, /"__hblp":"([^"]+)"/),
       hs,
@@ -985,12 +997,14 @@ async function executeThreadsPostPageQuery(
     : new Map<string, string>();
   const loggedInUserId = initialCookies.get("ds_user_id") || "0";
   const effectiveCsrfToken = initialCookies.get("csrftoken") || csrfToken;
+  const dtsg = externalCookieHeader ? pageContext.dtsg : undefined;
   let cookieHeader = initialCookieHeader;
   const requestID = getRandomRequestID();
   const webSessionID = getRandomSessionID();
   const details = {
-    av: loggedInUserId,
-    __user: loggedInUserId,
+    av: dtsg ? (pageContext.actorId || loggedInUserId) : loggedInUserId,
+    // Threads keeps the Facebook user field at zero for a cookie session.
+    __user: dtsg ? "0" : loggedInUserId,
     __a: "1",
     __req: requestID,
     __hs: hs || siteData.hasteSession || "",
@@ -1001,7 +1015,8 @@ async function executeThreadsPostPageQuery(
     __hsi: siteData.hsi || "",
     __comet_req: siteData.cometEnv || "122",
     lsd,
-    jazoest: getJazoest(lsd),
+    jazoest: getJazoest(dtsg || lsd),
+    ...(dtsg ? {fb_dtsg: dtsg} : {}),
     __spin_r: siteData.spinR || "",
     __spin_b: siteData.spinB || "trunk",
     __spin_t: siteData.spinT || "",
@@ -1016,7 +1031,7 @@ async function executeThreadsPostPageQuery(
     server_timestamps: "true",
     variables: getPostPageVariables(
       postID,
-      loggedInUserId !== "0" || Boolean(authorization)
+      Boolean(dtsg || authorization) || loggedInUserId !== "0"
     ),
     doc_id: THREADS_POST_PAGE_DOC_ID,
   };
@@ -1053,7 +1068,7 @@ async function executeThreadsPostPageQuery(
         "X-Fb-Friendly-Name": "BarcelonaPostPageDirectQuery",
         "X-Fb-Lsd": lsd,
         "X-Ig-App-Id": THREADS_APP_ID,
-        ...(loggedInUserId === "0"
+        ...(!dtsg && loggedInUserId === "0"
           ? {"X-Logged-Out-Threads-Migrated-Request": "true"}
           : {}),
         "X-Root-Field-Name":
@@ -1111,7 +1126,7 @@ async function executeThreadsPostPageQuery(
   }
 
   try {
-    const responseJson = JSON.parse(responseText);
+    const responseJson = parseThreadsGraphQL(responseText);
     const responseMessage =
       typeof responseJson?.message === "string" ? responseJson.message : undefined;
 
@@ -1119,7 +1134,7 @@ async function executeThreadsPostPageQuery(
       invalidatePageContext(targetHost, externalCookieHeader);
     }
 
-    if (!authorization && fetchThreadsAPI.status === 401 && responseMessage) {
+    if (!authorization && !externalCookieHeader && fetchThreadsAPI.status === 401 && responseMessage) {
       writeRuntimeDebug("findPost:postPageQuery:tryingCurlFallback", {
         host: targetHost,
         postID,
@@ -1181,8 +1196,7 @@ async function executeThreadsPostPageQuery(
       host: targetHost,
       postID,
       status: fetchThreadsAPI.status,
-      message: e instanceof Error ? e.message : String(e),
-      bodySnippet: responseText.slice(0, 300),
+      errorName: e instanceof Error ? e.name : undefined,
       hasAuthorization: Boolean(authorization),
       hasCookieHeader: Boolean(cookieHeader),
     });
