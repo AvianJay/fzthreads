@@ -135,7 +135,15 @@ export class DiscordEmojiCache {
   }
 
   async prepare(sources: Source[], wait = false): Promise<Record<string, DiscordEmojiProps>> {
-    const unique = [...new Map(sources.map(source => [source.key, source])).values()];
+    const byKey = new Map<string, Source>();
+    for (const source of sources) {
+      const previous = byKey.get(source.key);
+      // The same GIF can be both the custom like and an inline sticker.
+      // Deduplicate uploads without downgrading its higher-priority role.
+      if (!previous || (source.circle ? 0 : source.priority ?? 2) <
+        (previous.circle ? 0 : previous.priority ?? 2)) byKey.set(source.key, source);
+    }
+    const unique = [...byKey.values()];
     if (!unique.length) return {};
     if (!this.token) {
       if (wait) throw new DiscordEmojiError("DISCORD_BOT_TOKEN is required to preload emojis", 503);

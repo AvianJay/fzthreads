@@ -284,7 +284,7 @@ test("new avatars and likes overtake queued body stickers and shared uploads are
   };
   const older = cache.prepare([source(1), source(2), source(3)], true);
   await started.promise;
-  const like = cache.prepare([{...source(3), priority: 1}], true);
+  const like = cache.prepare([{...source(3), priority: 1}, source(3)], true);
   const avatar = cache.prepare([{...source(4), circle: true}], true);
   release.resolve();
   await Promise.all([older, like, avatar]);
