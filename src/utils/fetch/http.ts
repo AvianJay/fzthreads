@@ -3,10 +3,11 @@ function envMs(name: string, fallback: number): number {
   return Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
-// Per-request total budget. Discord's crawler gives up around 5s, so the
-// response must resolve (or fail) inside this window — enforced by the
-// deadline race in loadPost, not by the per-fetch signals.
-export const TOTAL_BUDGET_MS = envMs("TOTAL_BUDGET_MS", 4500);
+// Per-request total budget. Discord's crawler gives up around 10s, but other
+// embed-fixing bots that fetch our previews time out at 7s, so the response
+// must resolve (or fail) inside this window — enforced by the deadline race
+// in loadPost, not by the per-fetch signals.
+export const TOTAL_BUDGET_MS = envMs("TOTAL_BUDGET_MS", 7000);
 // Per-fetch caps are deliberately larger than the response budget: they only
 // exist to stop minutes-long TCP hangs. A query that outlives the response
 // deadline keeps running and its result is salvaged into the post cache, so
