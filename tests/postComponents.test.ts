@@ -106,6 +106,27 @@ test("post card matches the example's layout, metadata, reply, quote, attachment
   assert.ok(!renderActivity(post).content.includes("spoiler test"));
 });
 
+test("native post media wins over an external link preview", () => {
+  const raw = rawPost();
+  Object.assign(raw.text_post_app_info, {
+    link_preview_attachment: {
+      url: "https://x.com/lidukelaya/status/1672819968675831817",
+      image_url: "https://example.com/x-og.png",
+    },
+  });
+
+  const post = content(raw);
+  assert.deepEqual(post.images.map(image => image.url), [
+    "https://example.com/photo.jpg",
+  ]);
+  assert.equal(gallery(buildPostComponents(post))[0].media.url,
+    "https://example.com/photo.jpg");
+  assert.match(renderSeo({type: "post", content: post}),
+    /content="https:\/\/example\.com\/photo\.jpg"/);
+  assert.doesNotMatch(renderSeo({type: "post", content: post}),
+    /content="https:\/\/example\.com\/x-og\.png"/);
+});
+
 test("native spoiler fragments, literal pipes and current mention/link fields survive extraction", () => {
   const raw = rawPost();
   Object.assign(raw.text_post_app_info, {text_fragments: {fragments: [

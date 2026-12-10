@@ -1976,6 +1976,17 @@ export function buildContentFromResponse(
         Boolean(item?.url)
       );
     imgType = "carousel";
+  } else if (postObj.post.image_versions2?.candidates?.length > 0) {
+    // Prefer media attached to the Threads post over an external link preview.
+    // A post can contain both an uploaded image and a link (for example, an X
+    // post URL); the link preview is not the post's primary media.
+    images = [
+      {
+        url: postObj.post.image_versions2.candidates[0].url,
+        ...mediaInfo(postObj.post),
+      },
+    ];
+    imgType = "carousel";
   } else if (
     postAppInfo.link_preview_attachment &&
     postAppInfo.link_preview_attachment.image_url
@@ -1997,22 +2008,12 @@ export function buildContentFromResponse(
       imgType = "carousel";
     }
   } else {
-    if (postObj.post.image_versions2?.candidates?.length > 0) {
-      images = [
-        {
-          url: postObj.post.image_versions2.candidates[0].url,
-          ...mediaInfo(postObj.post),
-        },
-      ];
-      imgType = "carousel";
-    } else {
-      images = [
-        {
-          url: postObj.post.user.profile_pic_url,
-        },
-      ];
-      imgType = "single";
-    }
+    images = [
+      {
+        url: postObj.post.user.profile_pic_url,
+      },
+    ];
+    imgType = "single";
   }
   if (hasReel) {
     let reelId = postAppInfo.link_preview_attachment.url
