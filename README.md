@@ -17,6 +17,7 @@ Forked from [milanmdev/fixthreads](https://github.com/milanmdev/fixthreads), wit
 - Custom FzThreads favicon and provider icon metadata
 - Discord Components v2 profile previews with biography, follower/public view counts, and Markdown profile links; standard Open Graph/oEmbed previews remain available
 - Profile cards link biography @mentions, include Instagram when the profile shows its badge, and display confirmed verified/private/fediverse status
+- Post and profile fediverse badges fall back to the account's public Threads WebFinger identity when web queries omit the federation flag; identity lookups are cached, shared across requests, and bounded by the preview's remaining time budget
 
 ## Usage
 

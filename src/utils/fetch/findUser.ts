@@ -3,6 +3,7 @@ import {login} from "./igLogin";
 import {Deadline, FINDUSER_FETCH_MS, TOTAL_BUDGET_MS} from "./http";
 import {getThreadsUrl, normalizeThreadsUsername} from "../utils";
 import {debugLog} from "../debugLog";
+import {enrichFediverseStatus, FediverseResolver, resolveFediverse} from "./fediverse";
 import {
   getPublicViewCount,
   hasCompleteProfile,
@@ -76,6 +77,7 @@ type Dependencies = {
   fetch: typeof fetch;
   getCredential: () => Promise<string | undefined>;
   totalBudgetMs: number;
+  resolveFederation?: FediverseResolver;
 };
 
 export function createUserFinder(dependencies: Dependencies) {
@@ -257,7 +259,10 @@ export function createUserFinder(dependencies: Dependencies) {
     });
     try {
       await Promise.race([work().catch(() => {}), timeout]);
-      return result();
+      const content = result();
+      return content && dependencies.resolveFederation
+        ? await enrichFediverseStatus(content, dependencies.resolveFederation, deadline.remaining())
+        : content;
     } finally {
       clearTimeout(timer);
       controller.abort();
@@ -272,4 +277,5 @@ export default createUserFinder({
     return credential ? credential.token : undefined;
   },
   totalBudgetMs: TOTAL_BUDGET_MS,
+  resolveFederation: resolveFediverse,
 });

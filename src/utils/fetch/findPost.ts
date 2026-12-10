@@ -5,6 +5,7 @@ import https from "node:https";
 import {promisify} from "node:util";
 import { login, refreshToken } from "./igLogin";
 import {debugLog} from "../debugLog";
+import {enrichFediverseStatus, resolveFediverse} from "./fediverse";
 import {readPoll} from "../poll";
 import {readCustomLike, readInlineEmoji} from "../threadsEmojis";
 import {
@@ -2110,7 +2111,8 @@ export function buildContentFromResponse(
     authorName,
     authorDisplayName: postObj.post.user.full_name || username,
     isVerified: postObj.post.user.is_verified === true,
-    isFederated: postObj.post.user.text_post_app_has_fediverse_enabled === true,
+    isFederated: typeof postObj.post.user.text_post_app_has_fediverse_enabled === "boolean"
+      ? postObj.post.user.text_post_app_has_fediverse_enabled : undefined,
     authorUrl: `https://www.threads.com/@${username}`,
     authorIcon: postObj.post.user.profile_pic_url,
     footerName: "Threads",
@@ -2145,26 +2147,24 @@ async function findPost({
   userAgent: string;
 }) {
   const startedAt = Date.now();
+  const withAuthorStatus = (content: Omit<ContentProps, "userAgent">) => enrichFediverseStatus(
+    {...content, userAgent}, resolveFediverse,
+    Math.max(0, TOTAL_BUDGET_MS - (Date.now() - startedAt))
+  );
   const normalizedPost = normalizeThreadsPostCode(post);
   const cachedPost = findPostCache.get(normalizedPost);
   const now = Date.now();
 
   if (cachedPost && cachedPost.expiresAt > now) {
     if (!cachedPost.value) return false;
-    return {
-      ...cachedPost.value,
-      userAgent,
-    };
+    return withAuthorStatus(cachedPost.value);
   }
 
   const inflightPost = findPostInflight.get(normalizedPost);
   if (inflightPost) {
     const result = await inflightPost;
     if (!result) return false;
-    return {
-      ...result,
-      userAgent,
-    };
+    return withAuthorStatus(result);
   }
 
   const request = loadPost(normalizedPost)
@@ -2185,10 +2185,7 @@ async function findPost({
   );
   if (!result) return false;
 
-  return {
-    ...result,
-    userAgent,
-  };
+  return withAuthorStatus(result);
 }
 
 export default findPost;
